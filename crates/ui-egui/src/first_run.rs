@@ -303,8 +303,11 @@ fn limits(app: &mut CraftApp, ui: &mut Ui) {
                     if billing == Some(craft_anything_ai::Billing::AgentSignIn) {
                         let supports_cap = craft_anything_ai::cli_agents::adapter_for(&c.model).budget_args(1.0).is_some();
                         let keys = &[("builder", c.name.as_str())];
-                        let note = if supports_cap {
-                            crate::i18n::trf("{builder}'s builds count only when it uses an API key. Each turn is given the remaining project budget.", keys)
+                        let remote = c.ssh_host.as_deref().is_some_and(|host| !host.trim().is_empty());
+                        let note = if remote {
+                            crate::i18n::trf("The spending limit does not apply to {builder}'s builds over SSH.", keys)
+                        } else if supports_cap {
+                            crate::i18n::trf("{builder}'s builds count only when it uses an API key. With a spending limit set, each turn is given the remaining project budget.", keys)
                         } else {
                             crate::i18n::trf("{builder}'s builds count only when it uses an API key. Its spending is then checked between its turns, so one turn may go over the limit.", keys)
                         };
@@ -616,10 +619,29 @@ mod tests {
             assert_eq!(offered, keyed, "{kind:?}");
             assert_eq!(not_counted, !keyed, "{kind:?}: a builder with no spending limit is told so, never shown one");
             let may_go_over = h.query_by_label_contains("one turn may go over").is_some();
-            let shows_cap = h.query_by_label_contains("Each turn is given the remaining project budget").is_some();
+            let shows_cap = h.query_by_label_contains("each turn is given the remaining project budget").is_some();
             assert_eq!(may_go_over, warns, "{kind:?}: only an agent checked between its turns says so");
             assert_eq!(shows_cap, capped, "{kind:?}: only an agent that can cap its turns says so");
         }
+    }
+
+    #[test]
+    fn limits_do_not_promise_a_cap_to_an_ssh_builder() {
+        let mut h = guide(FirstRunStep::Limits, egui::vec2(900.0, 900.0), 1.0);
+        let app = h.state_mut();
+        app.detected = Some(Vec::new());
+        app.backends = vec![BackendConfig {
+            name: "Remote builder".into(),
+            kind: BackendKind::AgentCli,
+            model: "claude-code".into(),
+            base_url: None,
+            ssh_host: Some("fixture.invalid".into()),
+            enabled: true,
+        }];
+        h.run_steps(3);
+        assert!(h.query_by_label_contains("does not apply to Remote builder's builds over SSH").is_some());
+        assert!(h.query_by_label_contains("given the remaining project budget").is_none());
+        assert!(h.query_by_label_contains("one turn may go over").is_none());
     }
 
     #[test]
